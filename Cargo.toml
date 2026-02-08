@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/node-a",
+    "crates/node-b",
+    "crates/load-test"
+, "search-node"]
+
+# Optional: Shared optimization profile for all nodes
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
