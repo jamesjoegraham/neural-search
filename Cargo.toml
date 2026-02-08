@@ -6,7 +6,6 @@ members = [
     "benchmark"
 ]
 
-# Optional: Shared optimization profile for all nodes
 [profile.release]
 lto = "thin"
 codegen-units = 1

@@ -4,7 +4,7 @@ use axum::{body::Bytes, extract::State, http::StatusCode, routing::post, Router}
 use rand::RngExt;
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tracing::{info, error};
+use tracing::info;
 
 use gpu::GpuService;
 
@@ -23,10 +23,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_target(false)
         .init();
 
-    info!("--- Starting Neural Search Node B ---");
+    info!("--- Starting Neural Search GPU Node ---");
 
-    // 1. Generate Fake Data (Simulating loading from disk)
-    info!("Genering random index data...");
+    info!("Generating random index data...");
     let mut rng = rand::rng();
     let host_vectors: Vec<f32> = (0..NUM_VECTORS * DIMS).map(|_| rng.random()).collect();
 
@@ -59,17 +58,35 @@ async fn search_handler(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    // 2. Zero-Copy View (Unsafe Cast)
-    let query_slice: &[f32] =
-        unsafe { std::slice::from_raw_parts(body.as_ptr() as *const f32, body.len() / 4) };
+    // HYBRID ALIGNMENT CHECK
+    // 1. Get the raw pointer
+    let ptr = body.as_ptr();
+    
+    // 2. Check alignment: Is the address divisible by 4?
+    // (align_of::<f32>() is 4)
+    let is_aligned = (ptr as usize) % std::mem::align_of::<f32>() == 0;
+
+    let result = if is_aligned {
+        // --- FAST PATH (Zero Copy) ---
+        // The pointer is aligned, so we can safely cast it.
+        let query_slice = unsafe {
+            std::slice::from_raw_parts(ptr as *const f32, DIMS)
+        };
+        gpu.search(query_slice)
+    } else {
+        // --- SAFE PATH (Copy) ---
+        // The pointer is misaligned (rare). We must copy to a new Vec.
+        let query_vec: Vec<f32> = body
+            .chunks_exact(4)
+            .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap()))
+            .collect();
+        gpu.search(&query_vec)
+    };
+
 
     // 3. Execute Search
-    // The web handler doesn't know about streams or kernels.
-    match gpu.search(query_slice) {
+    match result {
         Ok((idx, score)) => Ok(format!("{{\"id\": {}, \"score\": {:.4}}}", idx, score)),
-        Err(e) => {
-            error!("GPU Error: {:?}", e);
-            Err(StatusCode::INTERNAL_SERVER_ERROR)
-        }
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR)
     }
 }

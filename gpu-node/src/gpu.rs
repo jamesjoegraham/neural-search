@@ -1,8 +1,6 @@
 use cudarc::driver::{CudaContext, CudaSlice, DriverError, LaunchConfig, PushKernelArg, CudaFunction};
 use cudarc::nvrtc::Ptx;
 use std::sync::Arc;
-use std::time::Instant;
-use tracing::info;
 
 pub struct GpuService {
     // Keep context alive
@@ -45,14 +43,12 @@ impl GpuService {
     /// The Hot Path: Takes a query vector, runs CUDA, returns (index, score)
     pub fn search(&self, query: &[f32]) -> Result<(usize, f32), DriverError> {
 
-        let start = Instant::now();
-
         let stream = self.ctx.default_stream();
+        let mut scores_dev = stream.alloc_zeros::<f32>(self.num_vectors)?;
 
         // 2. Allocate Query & Results on GPU (Per Request)
         // Optimization: In the future, use a "Memory Pool" to avoid this malloc per request.
         let query_dev = stream.clone_htod(query)?;
-        let mut scores_dev = stream.alloc_zeros::<f32>(self.num_vectors)?;
 
         // 3. Launch Kernel
         let cfg = LaunchConfig::for_num_elems(self.num_vectors as u32);
@@ -78,9 +74,6 @@ impl GpuService {
             .enumerate()
             .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
             .unwrap();
-
-        let duration = start.elapsed();
-        //info!("Search completed in {:.2?} (GPU + CPU)", duration);
 
         Ok((max_idx, *max_score))
     }
