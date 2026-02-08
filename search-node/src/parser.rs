@@ -1,48 +1,35 @@
-use std::{fs::File, io::{self, BufRead, BufReader, Write}, time::Instant};
-
+use std::{fs::File, io::{BufRead, BufReader}};
 use serde::Deserialize;
-use tantivy::{IndexWriter, doc, schema::Field};
+use anyhow::Result;
 
-
-
-// Matches the JSONL structure from the Python script
 #[derive(Deserialize)]
-struct WikiArticle {
-    title: String,
-    body: String,
+pub struct WikiArticle {
+    pub title: String,
+    pub body: String,
 }
 
-
-pub fn parse_documents(filename: &str, index_writer: &mut IndexWriter, title_field: Field, body_field: Field) -> Result<(), String> {
-
-    println!("Starting Indexing...");
-    let start = Instant::now();
-    let file = File::open(filename).expect("Could not open arxiv.jsonl");
+// Now accepts a generic callback function (closure)
+// This lets main.rs say: "Here is what to do with each article"
+pub fn parse_jsonl<F>(filename: &str, mut callback: F) -> Result<usize> 
+where 
+    F: FnMut(WikiArticle) -> Result<()>
+{
+    let file = File::open(filename).map_err(|_| anyhow::anyhow!("Could not open {}", filename))?;
     let reader = BufReader::new(file);
-
     let mut count = 0;
-    
-    // STREAMING: Read line by line, don't load whole file into RAM
-    for line in reader.lines() {
-        let line_content = line.map_err(|e| e.to_string())?;
-        if let Ok(article) = serde_json::from_str::<WikiArticle>(&line_content) {
-            
-            index_writer.add_document(doc!(
-                title_field => article.title,
-                body_field => article.body
-            )).map_err(|e| e.to_string())?;
 
+    for line in reader.lines() {
+        let line_content = line?;
+        if let Ok(article) = serde_json::from_str::<WikiArticle>(&line_content) {
+            callback(article)?;
             count += 1;
-            if count % 10_000 == 0 {
-                print!("\rIndexed {} documents...", count);
-                io::stdout().flush().unwrap();
+            if count % 100 == 0 {
+                print!("\rParsed {} docs...", count);
+                use std::io::Write;
+                std::io::stdout().flush()?;
             }
         }
     }
-
-    let duration = start.elapsed();
-    println!("Done! Indexed {} docs in {:.2?}", count, duration);
-
-    Ok(())
-
+    println!("\nDone. Total parsed: {}", count);
+    Ok(count)
 }
